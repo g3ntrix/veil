@@ -90,13 +90,15 @@ enum ProxyCurl {
         var timeTotal: Double
         var bytes: Double
         var speed: Double
+        var uploadBytes: Double
+        var uploadSpeed: Double
         var error: String
     }
 
     static func get(_ url: String, socksPort: Int, timeout: Int = 12, discardBody: Bool = false,
                     extra: [String] = []) async -> Response {
         var args = ["-sS", "-m", String(timeout), "-x", "socks5h://127.0.0.1:\(socksPort)",
-                    "-w", "\n__VEIL__%{http_code} %{time_total} %{size_download} %{speed_download} %{size_upload}"]
+                    "-w", "\n__VEIL__%{http_code} %{time_total} %{size_download} %{speed_download} %{size_upload} %{speed_upload}"]
         if discardBody { args += ["-o", "/dev/null"] }
         args += extra
         args.append(url)
@@ -113,8 +115,9 @@ enum ProxyCurl {
         let size = Double(stats.count > 2 ? stats[2] : "") ?? 0
         let speed = Double(stats.count > 3 ? stats[3] : "") ?? 0
         let up = Double(stats.count > 4 ? stats[4] : "") ?? 0
+        let upSpeed = Double(stats.count > 5 ? stats[5] : "") ?? 0
         return Response(ok: o.status == 0 && code > 0, httpCode: code, body: discardMarker(body), timeTotal: t,
-                        bytes: max(size, up), speed: speed,
+                        bytes: max(size, up), speed: speed, uploadBytes: up, uploadSpeed: upSpeed,
                         error: o.stderr.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 

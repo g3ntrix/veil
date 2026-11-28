@@ -212,13 +212,16 @@ final class ConnectionTester: ObservableObject {
         t0 = Date()
         set(.speed, .running, "Downloading 20 MB")
         let down = await ProxyCurl.get("https://speed.cloudflare.com/__down?bytes=20000000", socksPort: port, timeout: 60, discardBody: true)
-        set(.speed, .running, "Uploading 2 MB")
+        set(.speed, .running, "Uploading 5 MB")
         let up = await ProxyCurl.get("https://speed.cloudflare.com/__up", socksPort: port, timeout: 40, discardBody: true,
                                      extra: uploadArgs())
-        let dMB = down.speed / 1_000_000, uMB = up.speed / 1_000_000
+        let dMB = down.speed / 1_000_000, uMB = up.uploadSpeed / 1_000_000
         let text = String(format: "%.1f MB/s down, %.1f MB/s up", dMB, uMB)
         if down.bytes < 19_000_000 {
             set(.speed, .fail, "Download did not finish (\(Int(down.bytes / 1_000_000)) MB)", fix: "The tunnel stalls under load. Run the test again; if it repeats, check Path loss.", seconds: Date().timeIntervalSince(t0))
+        } else if up.uploadBytes < 4_900_000 {
+            set(.speed, .warn, String(format: "%.1f MB/s down; upload did not finish (%.1f MB)", dMB, up.uploadBytes / 1_000_000),
+                fix: "Uploads stall through the tunnel. Run the test again; if it repeats, check Path loss.", seconds: Date().timeIntervalSince(t0))
         } else if dMB < 1.0 {
             set(.speed, .warn, text + ". Expected 3 to 4.5 MB/s.", fix: "Far below normal. The network may be congested right now.", seconds: Date().timeIntervalSince(t0))
         } else {
@@ -256,9 +259,9 @@ final class ConnectionTester: ObservableObject {
     }
 
     private func uploadArgs() -> [String] {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("veil-upload.bin")
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("veil-upload-5mb.bin")
         if !FileManager.default.fileExists(atPath: url.path) {
-            FileManager.default.createFile(atPath: url.path, contents: Data(count: 2_000_000))
+            FileManager.default.createFile(atPath: url.path, contents: Data(count: 5_000_000))
         }
         return ["--data-binary", "@\(url.path)", "-H", "Content-Type: application/octet-stream"]
     }
