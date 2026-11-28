@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.1
+
+- Server install: if another program already uses the relay port, the installer shows what it is and offers to
+  stop it, instead of finishing with a gate that cannot start.
+- Server install: when the final check fails, it now shows why the gate is down.
+- Connection test: upload speed was always shown as 0.0 MB/s. It now shows the real speed and warns when an upload
+  stalls.
+
 ## 0.1.0
 
 First version.
