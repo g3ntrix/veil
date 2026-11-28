@@ -77,6 +77,65 @@ udp_holder() {
   ss -H -ulpn "sport = :$1" 2>/dev/null | sed -n 's/.*users:(("\([^"]*\)".*/\1/p' | head -1
 }
 
+udp_holder_pid() {
+  ss -H -ulpn "sport = :$1" 2>/dev/null | sed -n 's/.*users:(("[^"]*",pid=\([0-9]*\).*/\1/p' | head -1
+}
+
+free_relay_port() {
+  local name="$1" pid="$2" cmd unit ans i
+  local give_up="In Veil, open the server, change the relay port, and copy the new command."
+  cmd="$(tr '\0' ' ' 2>/dev/null < "/proc/$pid/cmdline")"
+  unit="$(ps -o unit= -p "$pid" 2>/dev/null | tr -d ' ')"
+  case "$unit" in *.service) ;; *) unit="" ;; esac
+  info "UDP port $RELAY_PORT is already used by another program:"
+  info "  pid $pid: ${cmd:-$name}"
+  [ -n "$unit" ] && info "  service: $unit"
+  if ! { exec 3</dev/tty; } 2>/dev/null; then
+    fail "UDP port $RELAY_PORT is already used by '$name' (pid $pid)." "Stop that program, or: $give_up"
+  fi
+  if [ -n "$unit" ]; then
+    printf '      Stop and disable %s so Veil can use port %s? [y/N] ' "$unit" "$RELAY_PORT"
+  else
+    printf '      Stop this program so Veil can use port %s? [y/N] ' "$RELAY_PORT"
+  fi
+  read -r ans <&3 || ans=""
+  exec 3<&-
+  case "$ans" in
+    y|Y|yes|YES|Yes) ;;
+    *) fail "Port $RELAY_PORT is still in use by '$name'; nothing was stopped." "$give_up" ;;
+  esac
+  systemctl stop veil-gate >/dev/null 2>&1
+  if [ -n "$unit" ]; then
+    systemctl disable --now "$unit" >/dev/null 2>&1 || fail "Could not stop $unit." "Run: sudo systemctl disable --now $unit , then run the command again."
+    changed "stopped and disabled $unit (to bring it back: sudo systemctl enable --now $unit)"
+  else
+    kill "$pid" 2>/dev/null
+    changed "stopped pid $pid ($name) that held UDP $RELAY_PORT"
+  fi
+  for i in 1 2 3 4 5 6 7 8 9 10; do
+    [ -z "$(udp_holder "$RELAY_PORT")" ] && break
+    [ $i -eq 6 ] && [ -z "$unit" ] && kill -9 "$pid" 2>/dev/null
+    sleep 0.5
+  done
+  [ -z "$(udp_holder "$RELAY_PORT")" ] || fail "UDP port $RELAY_PORT is still in use after stopping '$name'." "$give_up"
+  info "Port $RELAY_PORT is free now."
+}
+
+gate_diag() {
+  local pid
+  echo
+  echo "---- Veil gate diagnostics ----"
+  systemctl status veil-gate --no-pager -n 0 2>/dev/null | sed -n '1,4p'
+  journalctl -u veil-gate -n 15 --no-pager 2>/dev/null
+  pid="$(udp_holder_pid "$RELAY_PORT")"
+  if [ -n "$pid" ]; then
+    echo "UDP $RELAY_PORT is held by pid $pid: $(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null)"
+  else
+    echo "Nothing is listening on UDP $RELAY_PORT."
+  fi
+  echo "-------------------------------"
+}
+
 firewall_kind() {
   if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q '^Status: active'; then echo ufw
   elif command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>&1; then echo firewalld
@@ -291,8 +350,10 @@ EOF
 
   step 5 "Installing the Veil gate on port $RELAY_PORT"
   holder="$(udp_holder "$RELAY_PORT")"
-  if [ -n "$holder" ] && [ "$holder" != python3 ]; then
-    fail "UDP port $RELAY_PORT is already used by '$holder'." "In Veil, open the server, change the relay port, and copy the new command."
+  if [ -n "$holder" ]; then
+    gate_pid="$(systemctl show -p MainPID --value veil-gate 2>/dev/null)"
+    holder_pid="$(udp_holder_pid "$RELAY_PORT")"
+    [ "$holder_pid" != "$gate_pid" ] && free_relay_port "$holder" "$holder_pid"
   fi
   echo "$RELAY_B64" | base64 -d > "$LIB/gate.py"
   chmod 755 "$LIB/gate.py"
@@ -334,11 +395,11 @@ EOF
   echo "Changes made:"
   if [ ${#CHANGES[@]} -eq 0 ]; then echo "  none (already set up, services restarted)"; else for c in "${CHANGES[@]}"; do echo "  - $c"; done; fi
   echo "Undo everything: sudo veil-server --uninstall"
-  status_table
+  status_table || { gate_diag; return 1; }
 }
 
 case "${1:-}" in
-  --status) need_root; detect_os; [ -f "$ETC/relay_port" ] && RELAY_PORT="$(cat "$ETC/relay_port")"; status_table ;;
+  --status) need_root; detect_os; [ -f "$ETC/relay_port" ] && RELAY_PORT="$(cat "$ETC/relay_port")"; status_table || { gate_diag; exit 1; } ;;
   --uninstall) detect_os; uninstall ;;
   --version) echo "$VEIL_SCRIPTS_VERSION" ;;
   ""|--install) install ;;
