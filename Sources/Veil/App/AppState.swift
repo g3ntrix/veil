@@ -197,6 +197,8 @@ final class AppState: ObservableObject {
 
     // MARK: Connection
 
+    private let packetTunnel = PacketTunnel()
+
     func connect() async {
         guard let p = activeProfile else { tab = .setup; return }
         guard let s = secrets(for: p) else { lastError = TunnelError.noSecrets.errorDescription; return }
@@ -204,8 +206,34 @@ final class AppState: ObservableObject {
         lastError = nil
         let lan = prefs.lanSharing ? XrayConfigBuilder.LAN(user: prefs.tunnel.lanUser, password: s.lanPassword) : nil
         do {
-            try await engine.start(profile: p, secrets: s, settings: prefs.tunnel, lan: lan)
-            if prefs.systemProxy { applySystemProxy(true) }
+            var settings = prefs.tunnel
+            var profile = p
+            let systemWide = prefs.systemWideTunnel == true
+            if systemWide {
+                guard let uplink = await PacketTunnel.uplink(),
+                      let serverIP = EgressInfo.resolveIPv4(p.address).first else {
+                    throw NSError(domain: "Veil.PacketTunnel", code: 2,
+                                  userInfo: [NSLocalizedDescriptionKey: "Could not find the network interface or resolve your Veil server over IPv4."])
+                }
+                settings.directInterface = uplink
+                profile.address = serverIP
+            }
+            try await engine.start(profile: profile, secrets: s, settings: settings, lan: lan)
+            if systemWide {
+                do {
+                    let domains = (settings.bypassDomains ?? "").split { $0.isWhitespace || $0 == "," }
+                        .map { String($0).lowercased() }
+                        .filter { $0.contains(".") && !$0.contains(":") && !$0.contains("/") }
+                    let bypassIPs = await Task.detached {
+                        Array(Set(domains.flatMap { EgressInfo.resolveIPv4($0) })).sorted()
+                    }.value
+                    try await packetTunnel.start(port: settings.socksPort, serverIPs: [profile.address],
+                                                 bypassIPs: bypassIPs)
+                } catch {
+                    await engine.stop()
+                    throw error
+                }
+            } else if prefs.systemProxy { applySystemProxy(true) }
             egress = nil
             Task { egress = await EgressInfo.details(socksPort: prefs.tunnel.socksPort) }
         } catch let e as TunnelError {
@@ -216,13 +244,14 @@ final class AppState: ObservableObject {
     }
 
     func disconnect() async {
+        packetTunnel.stop()
         if systemProxyOn { applySystemProxy(false) }
         await engine.stop()
         egress = nil
     }
 
     func reconnect() async {
-        await engine.stop()
+        await disconnect()
         await connect()
     }
 
@@ -257,7 +286,19 @@ final class AppState: ObservableObject {
 
     // MARK: System proxy
 
+    func setSystemWideTunnel(_ on: Bool) {
+        if on { setSystemProxy(false) }
+        prefs.systemWideTunnel = on
+        if engine.status.isActive { Task { await reconnect() } }
+    }
+
     func setSystemProxy(_ on: Bool) {
+        if on, prefs.systemWideTunnel == true {
+            prefs.systemWideTunnel = false
+            prefs.systemProxy = true
+            if engine.status.isActive { Task { await reconnect() } }
+            return
+        }
         prefs.systemProxy = on
         if engine.status.isActive || !on { applySystemProxy(on) }
     }
@@ -354,6 +395,7 @@ final class AppState: ObservableObject {
     }
 
     func shutdown() {
+        packetTunnel.stop()
         if systemProxyOn { SystemProxy.disable() }
         engine.stopSync()
     }

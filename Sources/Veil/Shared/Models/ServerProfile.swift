@@ -41,6 +41,12 @@ struct TunnelSettings: Codable, Equatable {
     var sni = "www.bing.com"
     var lanUser = "phone"
 
+    var bypassIran: Bool?
+    var bypassLocal: Bool?
+    var bypassDomains: String?
+    var bypassIPs: String?
+    var directInterface: String?
+
     static let `default` = TunnelSettings()
 }
 

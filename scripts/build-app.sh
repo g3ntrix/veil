@@ -9,7 +9,8 @@ BUILD_NUMBER="${BUILD_NUMBER:-$(git -C "$ROOT" rev-list --count HEAD 2>/dev/null
 BUNDLE_ID="com.g3ntrix.veil"
 
 [[ "${SKIP_HELPERS:-0}" == "1" ]] || "$ROOT/scripts/build-relayd.sh"
-[[ -x "$ROOT/vendor/xray/xray" ]] || "$ROOT/scripts/fetch-xray-vendor.sh"
+[[ -x "$ROOT/vendor/xray/xray" && -s "$ROOT/vendor/xray/geosite.dat" ]] || "$ROOT/scripts/fetch-xray-vendor.sh"
+[[ -x "$ROOT/vendor/tun2socks/tun2socks" ]] || "$ROOT/scripts/fetch-tun2socks.sh"
 if [[ ! -f "$ROOT/Sources/Veil/Resources/Media/Veil.icns" || "$ROOT/logo/veil.png" -nt "$ROOT/Sources/Veil/Resources/Media/Veil.icns" ]]; then
   "$ROOT/scripts/make-icns.sh"
 fi
@@ -31,6 +32,8 @@ cp -R "$ARM_DIR/${APP_NAME}_${APP_NAME}.bundle" "$APP/Contents/Resources/"
 [[ -f "$APP/Contents/Resources/${APP_NAME}_${APP_NAME}.bundle/Contents/Resources/Server/install.sh" && ! -L "$APP/Contents/Resources/${APP_NAME}_${APP_NAME}.bundle/Contents/Resources/Server" ]] \
   || { echo "error: Server templates missing from the resource bundle" >&2; exit 1; }
 cp "$ROOT/vendor/relayd" "$APP/Contents/Resources/relayd"
+cp "$ROOT/scripts/veil-tun" "$ROOT/vendor/tun2socks/tun2socks" "$APP/Contents/Resources/"
+cp "$ROOT/vendor/xray/geosite.dat" "$APP/Contents/Resources/"
 cp "$ROOT/vendor/xray/xray" "$APP/Contents/Resources/xray"
 cp "$ROOT/Sources/Veil/Resources/Media/Veil.icns" "$APP/Contents/Resources/Veil.icns"
 cp "$ROOT/vendor/xray/LICENSE" "$APP/Contents/Resources/XRAY-LICENSE" 2>/dev/null || true
@@ -65,7 +68,7 @@ PLIST
 
 echo "→ ad-hoc signing"
 ENT="$ROOT/scripts/entitlements.plist"
-for bin in relayd xray; do
+for bin in relayd xray tun2socks; do
   codesign --force --sign - --options runtime --timestamp=none "$APP/Contents/Resources/$bin"
 done
 codesign --force --sign - --options runtime --entitlements "$ENT" --timestamp=none "$APP/Contents/MacOS/$APP_NAME"

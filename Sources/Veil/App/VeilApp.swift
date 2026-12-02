@@ -81,11 +81,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func togglePopover() {
         if popover.isShown { close(); return }
         guard let b = statusItem?.button, let app else { return }
-        popover.contentViewController = NSHostingController(rootView: MenuBarView(openMain: { [weak self] in
+        let host = NSHostingController(rootView: MenuBarView(openMain: { [weak self] in
             self?.close()
             NSApp.activate(ignoringOtherApps: true)
             NSApp.windows.first { $0.canBecomeMain }?.makeKeyAndOrderFront(nil)
         }).environmentObject(app))
+        host.sizingOptions = [.preferredContentSize]
+        popover.contentViewController = host
         popover.show(relativeTo: b.bounds, of: b, preferredEdge: .minY)
         popover.contentViewController?.view.window?.makeKey()
         monitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in

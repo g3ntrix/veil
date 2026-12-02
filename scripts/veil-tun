@@ -1,0 +1,86 @@
+#!/bin/bash
+set -eu
+PATH=/usr/bin:/bin:/usr/sbin:/sbin
+bin=/Library/PrivilegedHelperTools/com.g3ntrix.veil-tun2socks
+if [ "${1:-}" = version ] && [ "$#" -eq 1 ]; then
+    echo 2
+    exit 0
+fi
+[ "$#" -ge 5 ]
+[ "$1" = start ]
+port=$2
+lease=$3
+parent=$4
+shift 4
+[[ "$port" =~ ^[0-9]{1,5}$ ]]
+((10#$port > 0 && 10#$port <= 65535))
+[[ "$parent" =~ ^[1-9][0-9]{0,8}$ ]]
+[[ "$lease" = /var/folders/*/T/veil-tun-"$parent"-* || "$lease" = /private/var/folders/*/T/veil-tun-"$parent"-* ]]
+for ip in "$@"; do
+    [[ "$ip" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]
+done
+[ -d "$lease" ]
+
+lock=/var/run/veil-tun
+for ((attempt=0; attempt<30; attempt++)); do
+    if mkdir -m 700 "$lock" 2>/dev/null; then break; fi
+    sleep 0.1
+done
+if ((attempt == 30)); then
+    echo "Another Veil packet tunnel owns $lock." >&2
+    exit 1
+fi
+pid=
+device=
+hosts=()
+cleanup() {
+    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+        kill "$pid" 2>/dev/null || true
+        for ((attempt=0; attempt<20; attempt++)); do
+            kill -0 "$pid" 2>/dev/null || break
+            sleep 0.1
+        done
+    fi
+    for ip in "${hosts[@]}"; do route -nq delete -host "$ip" "$gateway" || true; done
+    rmdir "$lock"
+}
+trap cleanup EXIT
+gateway=$(route -n get default | awk '/gateway:/ { print $2; exit }')
+[ -n "$gateway" ]
+for ip in "$@"; do
+    if route -nq add -host "$ip" "$gateway"; then hosts+=("$ip"); fi
+done
+
+before=$(ifconfig -l)
+"$bin" -device utun -proxy "socks5://127.0.0.1:$port" -loglevel error </dev/null >/dev/null 2>&1 &
+pid=$!
+for ((attempt=0; attempt<30; attempt++)); do
+    kill -0 "$pid"
+    for name in $(ifconfig -l); do
+        case "$name" in
+            utun*) case " $before " in *" $name "*) ;; *) device=$name ;; esac ;;
+        esac
+    done
+    [ -z "$device" ] || break
+    sleep 0.1
+done
+[ -n "$device" ]
+ifconfig "$device" inet 198.18.0.1 198.18.0.1 netmask 255.255.255.0 up
+route -nq add -net 0.0.0.0/1 -interface "$device"
+route -nq add -net 128.0.0.0/1 -interface "$device"
+ifconfig "$device" inet6 fd00:7665:696c::1 prefixlen 64
+route -nq add -inet6 -net ::/1 -interface "$device"
+route -nq add -inet6 -net 8000::/1 -interface "$device"
+for ip in "$@"; do
+    uplink=$(route -n get "$ip" | awk '/interface:/ { print $2; exit }')
+    if [ -z "$uplink" ] || [ "$uplink" = "$device" ]; then
+        echo "The Veil server route loops into the packet tunnel." >&2
+        exit 1
+    fi
+done
+[ -d "$lease" ]
+(
+    trap cleanup EXIT
+    while [ -d "$lease" ] && kill -0 "$parent" && kill -0 "$pid" 2>/dev/null; do sleep 1; done
+) </dev/null >/dev/null 2>&1 &
+trap - EXIT

@@ -120,8 +120,10 @@ struct SettingsView: View {
     var body: some View {
         Form {
             Section("Connection") {
-                Toggle("Use Veil for the whole Mac (system SOCKS and HTTP proxy)",
+                Toggle("System proxy",
                        isOn: Binding(get: { app.prefs.systemProxy }, set: { app.setSystemProxy($0) }))
+                Toggle("System-wide tunnel",
+                       isOn: Binding(get: { app.prefs.systemWideTunnel ?? false }, set: app.setSystemWideTunnel))
                 Toggle("Connect automatically when Veil opens", isOn: $app.prefs.connectOnLaunch)
                 Toggle("Open Veil at login", isOn: Binding(get: { loginOn }, set: { v in
                     loginOn = ((try? LaunchAtLogin.set(v)) != nil) ? v : LaunchAtLogin.isEnabled
@@ -138,6 +140,9 @@ struct SettingsView: View {
                         Button("Use 10808 again") { app.prefs.tunnel = .default }.controlSize(.small)
                     }
                 }
+            }
+            Section("Bypass Veil") {
+                BypassControls()
             }
             Section("Appearance") {
                 Picker("Theme", selection: $app.prefs.theme) {
@@ -214,56 +219,133 @@ struct AboutView: View {
     }
 }
 
+private struct BypassControls: View {
+    @EnvironmentObject var app: AppState
+
+    var body: some View {
+        Toggle("Iranian sites", isOn: Binding(
+            get: { app.prefs.tunnel.bypassIran ?? false },
+            set: { app.prefs.tunnel.bypassIran = $0 }))
+        Toggle("Local domains and private networks", isOn: Binding(
+            get: { app.prefs.tunnel.bypassLocal ?? false },
+            set: { app.prefs.tunnel.bypassLocal = $0 }))
+        TextField("Custom domains", text: Binding(
+            get: { app.prefs.tunnel.bypassDomains ?? "" },
+            set: { app.prefs.tunnel.bypassDomains = $0 }),
+            prompt: Text("example.com, intranet.example"))
+        TextField("Custom IP addresses or CIDRs", text: Binding(
+            get: { app.prefs.tunnel.bypassIPs ?? "" },
+            set: { app.prefs.tunnel.bypassIPs = $0 }),
+            prompt: Text("192.0.2.1, 198.51.100.0/24"))
+        if app.status.isActive {
+            Button("Reconnect to apply bypass settings") { Task { await app.reconnect() } }
+        }
+    }
+}
+
 // MARK: - Menu bar
 
 struct MenuBarView: View {
     @EnvironmentObject var app: AppState
+    @State private var bypassExpanded = false
     let openMain: () -> Void
 
+    private enum Mode: Hashable {
+        case manual, proxy, tunnel
+    }
+
+    private var mode: Binding<Mode> {
+        Binding {
+            if app.prefs.systemWideTunnel == true { return .tunnel }
+            return app.prefs.systemProxy ? .proxy : .manual
+        } set: { selection in
+            switch selection {
+            case .manual:
+                if app.prefs.systemWideTunnel == true { app.setSystemWideTunnel(false) }
+                else { app.setSystemProxy(false) }
+            case .proxy:
+                app.setSystemProxy(true)
+            case .tunnel:
+                app.setSystemWideTunnel(true)
+            }
+        }
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 10) {
                 StatusDot(color: app.status.color, animated: app.status == .running)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(app.status.label).font(.system(size: 13, weight: .semibold))
-                    Text(app.engine.exitIP.map { "Exit IP \($0)" } ?? (app.activeProfile?.name ?? "No server")).font(.system(size: 11)).foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(app.status.label).font(.headline)
+                    if app.profiles.count <= 1 {
+                        Text(app.activeProfile?.name ?? "No server").foregroundStyle(.secondary)
+                    }
                 }
                 Spacer()
-            }
-            Button { Task { await app.toggleConnection() } } label: {
-                Text(app.status.isActive ? "Disconnect" : "Connect").frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.borderedProminent).tint(app.status.isActive ? Theme.bad : Theme.accent).controlSize(.large)
-            .disabled(app.activeProfile == nil)
-            if app.status.isActive {
-                HStack {
-                    Label(formatRate(app.engine.downBps), systemImage: "arrow.down")
-                    Spacer()
-                    Label(formatRate(app.engine.upBps), systemImage: "arrow.up")
+                Button {
+                    Task { await app.toggleConnection() }
+                } label: {
+                    Text(app.status.isActive ? "Disconnect" : "Connect")
                 }
-                .font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
+                .buttonStyle(.borderedProminent)
+                .tint(app.status.isActive ? Theme.bad : Theme.accent)
+                .disabled(app.activeProfile == nil)
             }
+
             if app.profiles.count > 1 {
                 Picker("Server", selection: Binding(get: { app.activeProfile?.id }, set: { id in
-                    if let p = app.profiles.first(where: { $0.id == id }) { Task { await app.selectProfile(p) } }
-                })) { ForEach(app.profiles) { Text($0.name).tag(Optional($0.id)) } }
+                    if let profile = app.profiles.first(where: { $0.id == id }) {
+                        Task { await app.selectProfile(profile) }
+                    }
+                })) {
+                    ForEach(app.profiles) { Text($0.name).tag(Optional($0.id)) }
+                }
             }
+
+            VStack(alignment: .leading, spacing: 7) {
+                Text("Connection mode").fontWeight(.medium)
+                Picker("Connection mode", selection: mode) {
+                    Text("Manual").tag(Mode.manual)
+                    Text("System proxy").tag(Mode.proxy)
+                    Text("Tunnel").tag(Mode.tunnel)
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+            }
+
+            Button {
+                bypassExpanded.toggle()
+            } label: {
+                HStack {
+                    Text("Bypass Veil")
+                    Spacer()
+                    Image(systemName: bypassExpanded ? "chevron.up" : "chevron.down")
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(bypassExpanded ? "Expanded" : "Collapsed")
+
+            if bypassExpanded {
+                VStack(alignment: .leading, spacing: 9) {
+                    BypassControls()
+                }
+                .textFieldStyle(.roundedBorder)
+            }
+
             Divider()
-            Toggle("System proxy", isOn: Binding(get: { app.prefs.systemProxy }, set: { app.setSystemProxy($0) }))
-            Toggle("Share to phone", isOn: Binding(get: { app.prefs.lanSharing }, set: { v in Task { await app.setLanSharing(v) } }))
-            Divider()
-            Button("Run connection test") {
-                if let p = app.activeProfile { app.tester.run(engine: app.engine, profile: p, quick: true) }
-                app.tab = .test
-                openMain()
-            }.buttonStyle(.plain)
-            CopyButton(text: "socks5h://127.0.0.1:\(app.prefs.tunnel.socksPort)", label: "Copy proxy address")
-            Button("Open Veil") { openMain() }.buttonStyle(.plain)
-            Button("Quit Veil") { NSApp.terminate(nil) }.buttonStyle(.plain).keyboardShortcut("q")
+            HStack {
+                Button("Open Veil", action: openMain)
+                Spacer()
+                Button("Quit Veil") { NSApp.terminate(nil) }.keyboardShortcut("q")
+            }
+            .buttonStyle(.borderless)
         }
-        .padding(14)
-        .frame(width: 270)
-        .toggleStyle(.switch)
+        .padding(16)
+        .frame(width: 320)
+        .fixedSize(horizontal: false, vertical: true)
         .font(.system(size: 12))
     }
 }

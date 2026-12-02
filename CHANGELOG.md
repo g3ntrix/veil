@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.2
+
+- Added a system-wide tunnel for apps that ignore macOS proxy settings. The tunnel helper requires administrator approval on first setup.
+- Added bypass rules for Iranian sites, including non-`.ir` domains in the Iranian geosite list, plus local domains, private networks, and custom domains, IP addresses, and CIDR ranges.
+- Redesigned the menu bar panel with a connection mode selector and expandable bypass settings.
+
 ## 0.1.1
 
 - Server install: if another program already uses the relay port, the installer shows what it is and offers to

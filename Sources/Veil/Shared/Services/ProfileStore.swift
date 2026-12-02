@@ -68,6 +68,7 @@ struct AppPreferences: Codable, Equatable {
     var activeProfileID: UUID?
     var wizardComplete = false
     var systemProxy = false
+    var systemWideTunnel: Bool?
     var lanSharing = false
     var connectOnLaunch = false
     var lanLinkStyle = 0

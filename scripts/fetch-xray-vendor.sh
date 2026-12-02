@@ -25,6 +25,7 @@ unzip -oq "$ARM_ZIP" -d "$WORK/a"
 unzip -oq "$X86_ZIP" -d "$WORK/x"
 lipo -create "$WORK/a/xray" "$WORK/x/xray" -output "$OUT/xray"
 chmod +x "$OUT/xray"
+cp "$WORK/a/geosite.dat" "$OUT/geosite.dat"
 cp "$WORK/a/LICENSE" "$OUT/LICENSE" 2>/dev/null || true
 echo "$XRAY_VERSION" > "$OUT/VERSION"
 ver="$("$OUT/xray" version | head -1)"
