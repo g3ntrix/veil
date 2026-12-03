@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.3
+
+- Fixed Iranian site bypass in system-wide tunnel mode by preserving the direct IPv4 route. macOS asks once to update the tunnel helper.
+
 ## 0.1.2
 
 - Added a system-wide tunnel for apps that ignore macOS proxy settings. The tunnel helper requires administrator approval on first setup.

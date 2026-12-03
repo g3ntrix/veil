@@ -3,7 +3,7 @@ set -eu
 PATH=/usr/bin:/bin:/usr/sbin:/sbin
 bin=/Library/PrivilegedHelperTools/com.g3ntrix.veil-tun2socks
 if [ "${1:-}" = version ] && [ "$#" -eq 1 ]; then
-    echo 2
+    echo 3
     exit 0
 fi
 [ "$#" -ge 5 ]
@@ -33,6 +33,7 @@ fi
 pid=
 device=
 hosts=()
+scoped_default=false
 cleanup() {
     if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
         kill "$pid" 2>/dev/null || true
@@ -42,11 +43,23 @@ cleanup() {
         done
     fi
     for ip in "${hosts[@]}"; do route -nq delete -host "$ip" "$gateway" || true; done
+    if "$scoped_default"; then
+        route -nq delete -ifscope "$physical_if" default "$gateway" || true
+    fi
     rmdir "$lock"
 }
 trap cleanup EXIT
-gateway=$(route -n get default | awk '/gateway:/ { print $2; exit }')
-[ -n "$gateway" ]
+default_route=$(route -n get default)
+gateway=$(printf "%s\n" "$default_route" | awk '/gateway:/ { print $2; exit }')
+physical_if=$(printf "%s\n" "$default_route" | awk '/interface:/ { print $2; exit }')
+[ -n "$gateway" ] && [ -n "$physical_if" ]
+if route -nq add -ifscope "$physical_if" default "$gateway"; then
+    scoped_default=true
+fi
+if ! route -n get -ifscope "$physical_if" default >/dev/null 2>&1; then
+    echo "Could not preserve a direct route on $physical_if." >&2
+    exit 1
+fi
 for ip in "$@"; do
     if route -nq add -host "$ip" "$gateway"; then hosts+=("$ip"); fi
 done

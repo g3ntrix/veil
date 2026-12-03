@@ -38,7 +38,7 @@ final class PacketTunnel {
 
     private func installHelperIfNeeded(helper: URL, bridge: URL) async throws {
         let probe = await ProcessRunner.run("/usr/bin/sudo", ["-n", helperPath, "version"], timeout: 5)
-        if probe.status == 0, probe.stdout.trimmingCharacters(in: .whitespacesAndNewlines) == "2" { return }
+        if probe.status == 0, probe.stdout.trimmingCharacters(in: .whitespacesAndNewlines) == "3" { return }
 
         let user = NSUserName()
         guard user.range(of: #"^[a-zA-Z_][a-zA-Z0-9_.-]*$"#, options: .regularExpression) != nil else {
