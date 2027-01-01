@@ -43,6 +43,13 @@ func runProbe(args []string) error {
 	wait := fs.Duration("wait", 2*time.Second, "")
 	_ = fs.Parse(args)
 
+	if *rotate > 0 {
+		if srv, err := net.ResolveUDPAddr("udp4", net.JoinHostPort(*server, fmt.Sprint(*port))); err == nil {
+			if cut := measureCut(srv, tuneBurst, tuneSpacing, tuneWait); cut > 0 {
+				*rotate = rotateFor(cut, tuneBurst, *rotate)
+			}
+		}
+	}
 	res := probe(*server, *port, *count, *rotate, *interval, *wait)
 	enc := json.NewEncoder(os.Stdout)
 	_ = enc.Encode(res)

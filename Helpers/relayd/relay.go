@@ -12,13 +12,18 @@ import (
 	"time"
 )
 
-const sockBuf = 4 << 20
+const (
+	sockBuf  = 4 << 20
+	maxSocks = 4096
+)
 
 type udpRelay struct {
 	server *net.UDPAddr
 	local  *net.UDPConn
-	rotate int
 	keep   time.Duration
+
+	maxRotate int
+	rotate    atomic.Int32
 
 	clientAddr atomic.Pointer[net.UDPAddr]
 
@@ -27,7 +32,7 @@ type udpRelay struct {
 	cnt   int
 	socks []outSock
 
-	upBytes, downBytes, rotations atomic.Uint64
+	upBytes, downBytes, upPkts, downPkts, rotations atomic.Uint64
 }
 
 type outSock struct {
@@ -57,6 +62,8 @@ func runRelay(args []string) error {
 	if err != nil {
 		return err
 	}
+	r.rotate.Store(int32(min(*rotate, safeRotate)))
+	go r.tuneLoop()
 	fmt.Println("READY")
 
 	if *parent > 0 {
@@ -82,7 +89,8 @@ func newRelay(server string, port int, listen string, rotate int, keep time.Dura
 		return nil, fmt.Errorf("bind %s: %w", listen, err)
 	}
 	_ = local.SetReadBuffer(sockBuf)
-	r := &udpRelay{server: srv, local: local, rotate: rotate, keep: keep}
+	r := &udpRelay{server: srv, local: local, maxRotate: rotate, keep: keep}
+	r.rotate.Store(int32(rotate))
 	if err := r.newSock(); err != nil {
 		local.Close()
 		return nil, err
@@ -100,7 +108,7 @@ func (r *udpRelay) uplink() error {
 		}
 		r.clientAddr.Store(addr)
 		r.mu.Lock()
-		if r.cnt >= r.rotate {
+		if r.cnt >= int(r.rotate.Load()) {
 			if err := r.newSockLocked(); err != nil {
 				fmt.Fprintln(os.Stderr, "new socket:", err)
 			}
@@ -110,6 +118,7 @@ func (r *udpRelay) uplink() error {
 		r.mu.Unlock()
 		if _, err := cur.WriteToUDP(buf[:n], r.server); err == nil {
 			r.upBytes.Add(uint64(n))
+			r.upPkts.Add(1)
 		}
 	}
 }
@@ -136,7 +145,7 @@ func (r *udpRelay) newSockLocked() error {
 }
 
 func (r *udpRelay) downlink(c *net.UDPConn) {
-	buf := make([]byte, 65535)
+	buf := make([]byte, 4096)
 	for {
 		n, _, err := c.ReadFromUDP(buf)
 		if err != nil {
@@ -145,6 +154,7 @@ func (r *udpRelay) downlink(c *net.UDPConn) {
 			}
 			continue
 		}
+		r.downPkts.Add(1)
 		if ca := r.clientAddr.Load(); ca != nil {
 			if _, err := r.local.WriteToUDP(buf[:n], ca); err == nil {
 				r.downBytes.Add(uint64(n))
@@ -165,8 +175,9 @@ func (r *udpRelay) gcLoop() {
 func (r *udpRelay) gcLocked() {
 	now := time.Now()
 	kept := r.socks[:0]
-	for _, s := range r.socks {
-		if s.conn != r.cur && now.Sub(s.created) > r.keep {
+	excess := len(r.socks) - maxSocks
+	for i, s := range r.socks {
+		if s.conn != r.cur && (i < excess || now.Sub(s.created) > r.keep) {
 			_ = s.conn.Close()
 			continue
 		}
@@ -181,8 +192,8 @@ func (r *udpRelay) statsLoop(every time.Duration) {
 		r.mu.Lock()
 		open := len(r.socks)
 		r.mu.Unlock()
-		fmt.Printf("STATS up=%d down=%d n=%d o=%d\n",
-			r.upBytes.Load(), r.downBytes.Load(), r.rotations.Load(), open)
+		fmt.Printf("STATS up=%d down=%d n=%d o=%d r=%d\n",
+			r.upBytes.Load(), r.downBytes.Load(), r.rotations.Load(), open, r.rotate.Load())
 	}
 }
 
