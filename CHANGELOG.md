@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.4
+
+- Fixed Veil connecting but not loading anything on networks with the new, stricter limits.
+- Veil now adjusts itself when the network changes, while you stay connected.
+- The connection test now checks the path the same way the tunnel uses it.
+- No server reinstall is needed.
+
 ## 0.1.3
 
 - Fixed Iranian site bypass in system-wide tunnel mode by preserving the direct IPv4 route. macOS asks once to update the tunnel helper.
